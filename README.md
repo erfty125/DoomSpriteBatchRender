@@ -1,7 +1,7 @@
-SpriteBatchRender
+DoomSpriteBatchRender
 =================
 
-A spritesheet rendering plugin for Blender.
+A spritesheet rendering plugin for Blender, adopted for Doom(primarly GZDoom).
 
 ![Blender addon GUI](doc/interface.png)
 
