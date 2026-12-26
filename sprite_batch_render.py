@@ -41,10 +41,17 @@ Usage:
 import bpy
 import math
 import sys
+import subprocess
 import time
 import signal
 
 from bpy.props import *
+
+import struct
+import zlib
+
+import logging
+logger = logging.getLogger("sprite_render")
 
 bl_info = \
     {
@@ -61,13 +68,99 @@ bl_info = \
         "category" : "Render",
     }
 
+
+def write_grab_chunk(png_path, x_offset, y_offset):
+    with open(png_path, 'rb') as f:
+        data = f.read()
+
+    signature = data[:8]
+    pos = 8
+    chunks = []
+
+    while pos < len(data):
+        length = struct.unpack('>I', data[pos:pos+4])[0]
+        chunk_type = data[pos+4:pos+8]
+        chunk_data = data[pos+8:pos+8+length]
+        crc = data[pos+8+length:pos+12+length]
+        chunks.append((chunk_type, chunk_data, crc))
+        pos += 12 + length
+
+    new_chunks = []
+    inserted = False
+    for chunk_type, chunk_data, crc in chunks:
+        new_chunks.append((chunk_type, chunk_data, crc))
+        if chunk_type == b'IHDR' and not inserted:
+            grab_data = struct.pack('>ii', x_offset, y_offset)
+            grab_crc = struct.pack('>I', zlib.crc32(b'grAb' + grab_data) & 0xffffffff)
+            new_chunks.append((b'grAb', grab_data, grab_crc))
+            inserted = True
+
+    with open(png_path, 'wb') as f:
+        f.write(signature)
+        for chunk_type, chunk_data, crc in new_chunks:
+            f.write(struct.pack('>I', len(chunk_data)))
+            f.write(chunk_type)
+            f.write(chunk_data)
+            f.write(crc)
+
+def auto_crop_render(image_path, alpha_threshold=10, use_alpha=True):
+    img = bpy.data.images.load(image_path)
+    w, h = img.size
+    pixels = list(img.pixels)  # RGBA, 0~1 float
+
+    left, right = w, 0
+    top, bottom = h, 0
+
+    for y in range(h):
+        for x in range(w):
+            idx = (y * w + x) * 4
+            r, g, b, a = pixels[idx:idx+4]
+            if use_alpha:
+                has_content = a > (alpha_threshold / 255.0)
+            else:
+                has_content = (r > 0.02 or g > 0.02 or b > 0.02)
+
+            if has_content:
+                if x < left: left = x
+                if x > right: right = x
+                if y < top: top = y
+                if y > bottom: bottom = y
+
+    if left > right or top > bottom:
+        logger.warning("image not found")
+        bpy.data.images.remove(img)
+        return
+
+    crop_w = right - left + 1
+    crop_h = bottom - top + 1
+
+    new_img = bpy.data.images.new("cropped", width=crop_w, height=crop_h)
+    new_pixels = []
+
+    for y in range(top, bottom + 1):
+        row_start = y * w + left
+        row_end = row_start + crop_w
+        new_pixels.extend(pixels[4 * row_start : 4 * row_end])
+
+    new_img.pixels = new_pixels
+    new_img.filepath_raw = image_path
+#    new_img.file_format = 'PNG'
+#    new_img.alpha_mode = 'PREMUL'
+#    new_img.save()
+    new_img.save_render(image_path, scene=bpy.context.scene)
+    x_offset = crop_w // 2
+    y_offset = crop_h
+    write_grab_chunk(image_path, x_offset, y_offset)
+
+    bpy.data.images.remove(img)
+    bpy.data.images.remove(new_img)
+    logger.warning(f"cropped: ({crop_w}x{crop_h})")
+
 class SpriteRenderSettings(bpy.types.PropertyGroup):
     path: StringProperty (
-        name = "Sprite render path",
-        description = """Where to save the sprite frames.\
- %s = frame name\
- %d = rotation number""",
-        default = "C:/temp/sprite%s%s.png"
+        name = "Sprite render folder path",
+        description = "Where to save the sprite frames",
+        default = "C:/temp"
     )
 
     steps: IntProperty (
@@ -80,7 +173,19 @@ class SpriteRenderSettings(bpy.types.PropertyGroup):
         name = "Frame names",
         description = """The naming scheme for all frames.
  Each letter corresponds to a single frame.""",
-        default = "ABCDEFGHIJKLMN"
+        default = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    )
+
+    animname: StringProperty (
+        name = "animation name",
+        description = "a single letter",
+        default = "a"
+    )
+
+    spritename: StringProperty (
+        name = "sprite name",
+        description = "Name of sprite, 3 letters max",
+        default = "dem"
     )
 
     anglenames: StringProperty (
@@ -97,6 +202,23 @@ with the actual models as children.""",
         default = ""
     )
 
+    autocrop: BoolProperty(
+        name="Auto Crop",
+        description="Automatically crop rendered image to content",
+        default=False
+    )
+
+    offset_mode: EnumProperty(
+        name="Offset Mode",
+        description="How to set sprite offsets",
+        items=[
+            ('MONSTER', "Monster", "Anchor at bottom center, typical for monsters"),
+            ('PROJECTILE', "Projectile", "Anchor at image center"),
+            ('HUD', "HUD", "For weapons and HUD stuff"),
+            ('OFF', "Off", "Dont write offsets"),
+        ],
+        default='OFF'
+    )
 
 class SpriteRenderOperator(bpy.types.Operator):
     bl_idname = "render.spriterender_operator"
@@ -124,8 +246,12 @@ class SpriteRenderOperator(bpy.types.Operator):
             context.scene.sprite_render.steps,
             context.scene.sprite_render.framenames,
             context.scene.sprite_render.anglenames,
+            context.scene.sprite_render.animname,
+            context.scene.sprite_render.spritename,
+            context.scene.sprite_render.autocrop,
+            context.scene.sprite_render.offset_mode,
             frame_start,
-            frame_end
+            frame_end,
         )
 
         signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -133,7 +259,7 @@ class SpriteRenderOperator(bpy.types.Operator):
         return {'FINISHED'}
 
 
-    def render(self, scene, obj_name, filepath, steps, framenames, anglenames,\
+    def render(self, scene, obj_name, filepath, steps, framenames, anglenames, animnam, spritenam, autocrop, offset_mode, \
             startframe=0, endframe=0):
         camera = scene.camera
         oldframe = scene.frame_current
@@ -176,8 +302,29 @@ class SpriteRenderOperator(bpy.types.Operator):
                 stepname = stepnames[i]
                 name = framenames[relative_frame]
 
-                scene.render.filepath = filepath % (name, stepname)
+#                scene.render.filepath = filepath % (name, stepname)
+                ahhpath = f"{filepath}/{spritenam}{animnam}{framenames[relative_frame]}{stepname}.png"
+                scene.render.filepath = ahhpath
                 bpy.ops.render.render(animation=False, write_still=True)
+                if autocrop:
+                    auto_crop_render(ahhpath)
+
+                img = bpy.data.images.load(ahhpath)
+                crop_w, crop_h = img.size
+                bpy.data.images.remove(img)
+
+                if offset_mode != 'OFF':
+                    if offset_mode == 'MONSTER':
+                        x_offset = crop_w // 2
+                        y_offset = max(0, crop_h - crop_h // 8)
+                    if offset_mode == 'PROJECTILE':
+                        x_offset = crop_w // 2
+                        y_offset = crop_h // 2
+                    if offset_mode == 'HUD':
+                        x_offset = crop_w // 2
+                        y_offset = crop_h
+
+                    write_grab_chunk(ahhpath, x_offset, y_offset)
 
                 count += 1
 
@@ -215,7 +362,10 @@ class SpriteRenderPanel(bpy.types.Panel):
 
         l.row().prop(props, "steps", text="Rotation steps")
         l.column().prop(props, "framenames", text="Frame names")
-
+        l.column().prop(props, "animname", text="Animation name")
+        l.column().prop(props, "spritename", text="Sprite name")
+        l.column().prop(props, "autocrop", text="Auto Crop")
+        l.column().prop(props, "offset_mode", text="Offset mode")
         frames = context.scene.frame_end - context.scene.frame_start
         if frames > len(props.framenames)-1:
             l.column().label(text = "Only {1} / {0} frame names given.".format(frames, len(props.framenames)-1), icon='ERROR')
