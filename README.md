@@ -3,7 +3,7 @@ SpriteBatchRender
 
 A spritesheet rendering plugin for Blender.
 
-![Blender addon GUI](doc/gui.png)
+![Blender addon GUI](doc/interface.png)
 
 ## What it does
 
@@ -33,20 +33,24 @@ The setup is the following:
 
 Output path must be of format
 
-    C:/some/path/sprite%s%s.png
+    C:/myproject 
+or
+    /home/username/myproject 
+on linux
 
-where `%s` and `%s` will be replaced by frame name and rotation step respectively.
-
-### Step names
+### Output file names
 When rendering ZDoom compatible sprites, the following naming schemes need to be used.
 
 * 8 steps, set step names to `12345678` (default)
 * 16 steps, set step names to `192A3B4C5D6E7F8G`
 
+Output filename is `spritename + animation name + framename + stepname + .png`
+If you dont want to use animation name you can leave it empty
+The main purpose of animation name is to make work with sprites easier, you dont need to count frames and such, you just give one letter for one animation. 3^27 is 7625597484987 so you have a big namescape even with 3 letters
 ## Installation
-Tested with Blender 2.81a.
+Tested with Blender 5.3.1.
 
-1. Download [sprite_batch_render.py](https://raw.github.com/seece/SpriteBatchRender/master/sprite_batch_render.py) directly or as [a .zip archive.](https://github.com/seece/SpriteBatchRender/archive/master.zip).
+1. Download `sprite_batch_render.py` from releases
 2. In Blender User Preferences, open the **Add-ons** section, press the **Install...** button and pick the downloaded `sprite_batch_render.py`. You should now see the plugin under the Render section in the Add-on listing.
 3. Enable the plugin by checking the small checkbox on the right hand side of the plugin name.
 
@@ -56,7 +60,7 @@ You should now see the `Sprite Batch Rendering` controls under the `Render` tab 
 
 ![The tab](doc/tab.png)
 
-![Blender addon GUI](doc/gui.png)
+![Blender addon GUI](doc/interface.png)
 
 ## Tips
 
