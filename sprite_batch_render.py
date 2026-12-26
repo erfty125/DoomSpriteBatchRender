@@ -150,7 +150,7 @@ def auto_crop_render(image_path, alpha_threshold=10, use_alpha=True):
     new_img.save_render(image_path, scene=bpy.context.scene)
     x_offset = crop_w // 2
     y_offset = crop_h
-    write_grab_chunk(image_path, x_offset, y_offset)
+#    write_grab_chunk(image_path, x_offset, y_offset)
 
     bpy.data.images.remove(img)
     bpy.data.images.remove(new_img)
@@ -215,9 +215,22 @@ with the actual models as children.""",
             ('MONSTER', "Monster", "Anchor at bottom center, typical for monsters"),
             ('PROJECTILE', "Projectile", "Anchor at image center"),
             ('HUD', "HUD", "For weapons and HUD stuff"),
+            ('CUSTOM', "Custom", "For unusual things"),
             ('OFF', "Off", "Dont write offsets"),
         ],
         default='OFF'
+    )
+
+    custom_x_offset: IntProperty(
+        name="Custom X Offset",
+        description="Custom X offset in pixels",
+        default=0
+    )
+
+    custom_y_offset: IntProperty(
+        name="Custom Y Offset",
+        description="Custom Y offset in pixels",
+        default=0
     )
 
 class SpriteRenderOperator(bpy.types.Operator):
@@ -250,6 +263,8 @@ class SpriteRenderOperator(bpy.types.Operator):
             context.scene.sprite_render.spritename,
             context.scene.sprite_render.autocrop,
             context.scene.sprite_render.offset_mode,
+            context.scene.sprite_render.custom_x_offset,
+            context.scene.sprite_render.custom_y_offset,
             frame_start,
             frame_end,
         )
@@ -260,7 +275,7 @@ class SpriteRenderOperator(bpy.types.Operator):
 
 
     def render(self, scene, obj_name, filepath, steps, framenames, anglenames, animnam, spritenam, autocrop, offset_mode, \
-            startframe=0, endframe=0):
+           custom_x_offset, custom_y_offset, startframe=0, endframe=0):
         camera = scene.camera
         oldframe = scene.frame_current
 
@@ -312,7 +327,8 @@ class SpriteRenderOperator(bpy.types.Operator):
                 img = bpy.data.images.load(ahhpath)
                 crop_w, crop_h = img.size
                 bpy.data.images.remove(img)
-
+                x_offset = 0
+                y_offset = 0
                 if offset_mode != 'OFF':
                     if offset_mode == 'MONSTER':
                         x_offset = crop_w // 2
@@ -321,8 +337,11 @@ class SpriteRenderOperator(bpy.types.Operator):
                         x_offset = crop_w // 2
                         y_offset = crop_h // 2
                     if offset_mode == 'HUD':
-                        x_offset = crop_w // 2
-                        y_offset = crop_h
+                        x_offset = -160 + (crop_w // 2)
+                        y_offset = -120 + (crop_h // 2)
+                    if offset_mode == 'CUSTOM':
+                        x_offset = custom_x_offset
+                        y_offset = custom_y_offset
 
                     write_grab_chunk(ahhpath, x_offset, y_offset)
 
@@ -366,6 +385,9 @@ class SpriteRenderPanel(bpy.types.Panel):
         l.column().prop(props, "spritename", text="Sprite name")
         l.column().prop(props, "autocrop", text="Auto Crop")
         l.column().prop(props, "offset_mode", text="Offset mode")
+        if props.offset_mode == 'CUSTOM':
+            l.column().prop(props, "custom_x_offset", text="Custom X Offset")
+            l.column().prop(props, "custom_y_offset", text="Custom Y Offset")
         frames = context.scene.frame_end - context.scene.frame_start
         if frames > len(props.framenames)-1:
             l.column().label(text = "Only {1} / {0} frame names given.".format(frames, len(props.framenames)-1), icon='ERROR')
